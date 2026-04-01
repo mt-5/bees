@@ -4,6 +4,7 @@ import { prisma } from "../db/client";
 import { appendEvent } from "../engine/events";
 import { processEvent, checkWorkflowCompletion } from "../engine/state-machine";
 import { executeSideEffects } from "../engine/notifier";
+import { broadcastEvent } from "../ws/hub";
 
 const callbacks = new Hono();
 
@@ -41,12 +42,21 @@ callbacks.post("/api/callbacks/log", async (c) => {
     return c.json({ error: "Task not found" }, 404);
   }
 
-  await appendEvent(prisma, task.workflowId, {
+  const logEvent = await appendEvent(prisma, task.workflowId, {
     type: EventType.AgentLog,
     agentId: body.agentId,
     taskId: body.taskId,
     message: body.message,
     level: body.level ?? "info",
+  });
+
+  broadcastEvent(task.workflowId, {
+    id: logEvent.id,
+    workflowId: task.workflowId,
+    type: logEvent.type,
+    payload: logEvent.payload as Record<string, unknown>,
+    sequence: logEvent.sequence,
+    createdAt: logEvent.createdAt.toISOString(),
   });
 
   return c.json({ ok: true });
@@ -92,6 +102,15 @@ callbacks.post("/api/callbacks/gate", async (c) => {
 
   await executeSideEffects(effects);
 
+  broadcastEvent(task.workflowId, {
+    id: event.id,
+    workflowId: task.workflowId,
+    type: event.type,
+    payload: event.payload as Record<string, unknown>,
+    sequence: event.sequence,
+    createdAt: event.createdAt.toISOString(),
+  });
+
   return c.json({ gateId: gate.id }, 201);
 });
 
@@ -131,6 +150,15 @@ callbacks.post("/api/callbacks/question", async (c) => {
 
   await executeSideEffects(effects);
 
+  broadcastEvent(task.workflowId, {
+    id: event.id,
+    workflowId: task.workflowId,
+    type: event.type,
+    payload: event.payload as Record<string, unknown>,
+    sequence: event.sequence,
+    createdAt: event.createdAt.toISOString(),
+  });
+
   return c.json({ questionId: agentQuestion.id }, 201);
 });
 
@@ -163,6 +191,15 @@ callbacks.post("/api/callbacks/complete", async (c) => {
 
   // Check if all tasks are done
   await checkWorkflowCompletion(prisma, task.workflowId);
+
+  broadcastEvent(task.workflowId, {
+    id: event.id,
+    workflowId: task.workflowId,
+    type: event.type,
+    payload: event.payload as Record<string, unknown>,
+    sequence: event.sequence,
+    createdAt: event.createdAt.toISOString(),
+  });
 
   return c.json({ ok: true });
 });

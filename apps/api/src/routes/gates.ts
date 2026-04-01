@@ -4,6 +4,7 @@ import { prisma } from "../db/client";
 import { appendEvent } from "../engine/events";
 import { processEvent } from "../engine/state-machine";
 import { executeSideEffects } from "../engine/notifier";
+import { broadcastEvent } from "../ws/hub";
 
 const gates = new Hono();
 
@@ -68,6 +69,15 @@ gates.post("/api/gates/:id/approve", async (c) => {
 
   await executeSideEffects(effects);
 
+  broadcastEvent(gate.task.workflowId, {
+    id: event.id,
+    workflowId: gate.task.workflowId,
+    type: event.type,
+    payload: event.payload as Record<string, unknown>,
+    sequence: event.sequence,
+    createdAt: event.createdAt.toISOString(),
+  });
+
   return c.json({ ok: true });
 });
 
@@ -107,6 +117,15 @@ gates.post("/api/gates/:id/reject", async (c) => {
   });
 
   await executeSideEffects(effects);
+
+  broadcastEvent(gate.task.workflowId, {
+    id: event.id,
+    workflowId: gate.task.workflowId,
+    type: event.type,
+    payload: event.payload as Record<string, unknown>,
+    sequence: event.sequence,
+    createdAt: event.createdAt.toISOString(),
+  });
 
   return c.json({ ok: true });
 });

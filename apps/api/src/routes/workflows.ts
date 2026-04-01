@@ -4,6 +4,8 @@ import { prisma } from "../db/client";
 import { appendEvent } from "../engine/events";
 import { processEvent } from "../engine/state-machine";
 import { executeSideEffects } from "../engine/notifier";
+import { broadcastEvent } from "../ws/hub";
+import { stopContainer, removeContainer } from "../docker/manager";
 import { fetchTicket } from "../integrations/jira";
 import { decomposeTicket } from "../engine/decomposer";
 
@@ -99,6 +101,16 @@ workflows.post("/api/workflows", async (c) => {
     include: { tasks: true },
   });
 
+  // Notify dashboard of the new workflow
+  broadcastEvent(workflow.id, {
+    id: workflow.id,
+    workflowId: workflow.id,
+    type: "workflow.created",
+    payload: { name: body.name },
+    sequence: 0,
+    createdAt: new Date().toISOString(),
+  });
+
   return c.json(result, 201);
 });
 
@@ -167,6 +179,161 @@ workflows.delete("/api/workflows/:id", async (c) => {
     prisma.task.deleteMany({ where: { workflowId: id } }),
     prisma.workflow.delete({ where: { id } }),
   ]);
+
+  return c.json({ ok: true });
+});
+
+/**
+ * POST /api/workflows/:id/pause - Pause all running tasks in a workflow
+ */
+workflows.post("/api/workflows/:id/pause", async (c) => {
+  const id = c.req.param("id");
+
+  const workflow = await prisma.workflow.findUnique({
+    where: { id },
+    include: { tasks: { include: { agent: true } } },
+  });
+
+  if (!workflow) {
+    return c.json({ error: "Workflow not found" }, 404);
+  }
+
+  const runningTasks = workflow.tasks.filter(
+    (t) => t.status === "RUNNING" || t.status === "QUEUED"
+  );
+
+  for (const task of runningTasks) {
+    if (task.agent?.containerId) {
+      try {
+        await stopContainer(task.agent.containerId);
+      } catch (err) {
+        console.error(`[pause] Failed to stop container for agent ${task.agent.id}:`, err);
+      }
+    }
+    await prisma.task.update({
+      where: { id: task.id },
+      data: { status: "PAUSED" },
+    });
+    if (task.agent) {
+      await prisma.agent.update({
+        where: { id: task.agent.id },
+        data: { status: "STOPPED", stoppedAt: new Date() },
+      });
+    }
+  }
+
+  await prisma.workflow.update({
+    where: { id },
+    data: { status: "PAUSED" },
+  });
+
+  broadcastEvent(id, {
+    id,
+    workflowId: id,
+    type: "workflow.paused",
+    payload: { pausedTasks: runningTasks.length },
+    sequence: 0,
+    createdAt: new Date().toISOString(),
+  });
+
+  return c.json({ ok: true, pausedTasks: runningTasks.length });
+});
+
+/**
+ * POST /api/workflows/:id/cancel - Cancel workflow, stop all agents, cleanup containers
+ */
+workflows.post("/api/workflows/:id/cancel", async (c) => {
+  const id = c.req.param("id");
+
+  const workflow = await prisma.workflow.findUnique({
+    where: { id },
+    include: { tasks: { include: { agent: true } } },
+  });
+
+  if (!workflow) {
+    return c.json({ error: "Workflow not found" }, 404);
+  }
+
+  for (const task of workflow.tasks) {
+    if (task.agent?.containerId) {
+      try {
+        await removeContainer(task.agent.containerId, task.agent.id);
+      } catch (err) {
+        console.error(`[cancel] Failed to remove container for agent ${task.agent.id}:`, err);
+      }
+      await prisma.agent.update({
+        where: { id: task.agent.id },
+        data: { status: "STOPPED", stoppedAt: new Date() },
+      });
+    }
+    if (task.status !== "COMPLETED" && task.status !== "FAILED") {
+      await prisma.task.update({
+        where: { id: task.id },
+        data: { status: "CANCELLED" },
+      });
+    }
+  }
+
+  await prisma.workflow.update({
+    where: { id },
+    data: { status: "CANCELLED" },
+  });
+
+  broadcastEvent(id, {
+    id,
+    workflowId: id,
+    type: "workflow.cancelled",
+    payload: {},
+    sequence: 0,
+    createdAt: new Date().toISOString(),
+  });
+
+  return c.json({ ok: true });
+});
+
+/**
+ * POST /api/agents/:id/kill - Kill a specific agent container
+ */
+workflows.post("/api/agents/:id/kill", async (c) => {
+  const id = c.req.param("id");
+
+  const agent = await prisma.agent.findUnique({
+    where: { id },
+    include: { task: true },
+  });
+
+  if (!agent) {
+    return c.json({ error: "Agent not found" }, 404);
+  }
+
+  if (agent.containerId) {
+    try {
+      await removeContainer(agent.containerId, agent.id);
+    } catch (err) {
+      console.error(`[kill] Failed to remove container for agent ${id}:`, err);
+    }
+  }
+
+  await prisma.agent.update({
+    where: { id },
+    data: { status: "STOPPED", stoppedAt: new Date() },
+  });
+
+  await prisma.task.update({
+    where: { id: agent.taskId },
+    data: { status: "FAILED" },
+  });
+
+  if (agent.task) {
+    broadcastEvent(agent.task.workflowId, {
+      id: agent.id,
+      workflowId: agent.task.workflowId,
+      type: "agent.killed",
+      payload: { agentId: id, taskId: agent.taskId },
+      sequence: 0,
+      createdAt: new Date().toISOString(),
+    });
+  }
 
   return c.json({ ok: true });
 });
