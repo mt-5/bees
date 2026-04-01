@@ -50,15 +50,23 @@ if [ -z "${BEES_GIT_REPO}" ]; then
   exit 1
 fi
 
-report_log "Cloning repository: ${BEES_GIT_REPO}"
-git clone "${BEES_GIT_REPO}" /workspace
+if [ -z "${BEES_GIT_BRANCH}" ]; then
+  report_failed "BEES_GIT_BRANCH is not set — orchestrator must provide branch name"
+  exit 1
+fi
+
+# Determine the base branch (defaults to main)
+BEES_GIT_BASE_BRANCH="${BEES_GIT_BASE_BRANCH:-main}"
+
+report_log "Cloning repository: ${BEES_GIT_REPO} (base: ${BEES_GIT_BASE_BRANCH})"
+git clone --branch "${BEES_GIT_BASE_BRANCH}" "${BEES_GIT_REPO}" /workspace
 cd /workspace
 
-# --- Step 3: Create and checkout branch ---
-if [ -n "${BEES_GIT_BRANCH}" ]; then
-  report_log "Checking out branch: ${BEES_GIT_BRANCH}"
-  git checkout -B "${BEES_GIT_BRANCH}"
-fi
+# --- Step 3: Create and checkout the task branch ---
+# The branch name follows bees/{workflowId}/{taskId}-{slug} convention
+# and is fully provided by the orchestrator via BEES_GIT_BRANCH.
+report_log "Creating branch: ${BEES_GIT_BRANCH} from ${BEES_GIT_BASE_BRANCH}"
+git checkout -b "${BEES_GIT_BRANCH}"
 
 # --- Step 4: Configure git identity ---
 git config user.name "Bees Agent"
@@ -117,10 +125,8 @@ if [ -n "$(git status --porcelain)" ]; then
 Task: ${BEES_TASK_ID}
 Co-Authored-By: Bees Agent <bees-agent@soenergy.co>"
 
-  if [ -n "${BEES_GIT_BRANCH}" ]; then
-    report_log "Pushing branch: ${BEES_GIT_BRANCH}"
-    git push origin "${BEES_GIT_BRANCH}" --force-with-lease
-  fi
+  report_log "Pushing branch: ${BEES_GIT_BRANCH}"
+  git push origin "${BEES_GIT_BRANCH}" --force-with-lease
 else
   report_log "No changes to commit"
 fi

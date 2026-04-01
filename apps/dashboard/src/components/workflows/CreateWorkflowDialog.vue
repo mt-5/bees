@@ -11,11 +11,13 @@ const router = useRouter();
 const form = reactive({
   name: "",
   sourceType: "manual",
+  jiraUrl: "",
   tasks: [{ name: "" }],
 });
 
 const submitting = ref(false);
 const error = ref("");
+const decomposing = ref(false);
 
 function addTask() {
   form.tasks.push({ name: "" });
@@ -32,6 +34,33 @@ async function submit() {
     error.value = "Workflow name is required.";
     return;
   }
+
+  if (form.sourceType === "jira") {
+    if (!form.jiraUrl.trim()) {
+      error.value = "Jira URL is required.";
+      return;
+    }
+
+    submitting.value = true;
+    decomposing.value = true;
+    error.value = "";
+    try {
+      const created = await store.createWorkflow({
+        name: form.name.trim(),
+        sourceType: "jira",
+        sourceRef: form.jiraUrl.trim(),
+      });
+      emit("close");
+      router.push(`/workflows/${created.id}`);
+    } catch (e: unknown) {
+      error.value = e instanceof Error ? e.message : "Failed to create workflow.";
+    } finally {
+      submitting.value = false;
+      decomposing.value = false;
+    }
+    return;
+  }
+
   const validTasks = form.tasks.filter((t) => t.name.trim());
   if (validTasks.length === 0) {
     error.value = "At least one task is required.";
@@ -90,7 +119,22 @@ async function submit() {
             </select>
           </div>
 
-          <div>
+          <!-- Jira URL input (shown when source type is "jira") -->
+          <div v-if="form.sourceType === 'jira'">
+            <label class="block text-sm font-medium text-text-secondary mb-1.5">Jira URL</label>
+            <input
+              v-model="form.jiraUrl"
+              type="url"
+              placeholder="https://company.atlassian.net/browse/PROJ-123"
+              class="w-full px-3 py-2 bg-background border border-border rounded-lg text-text text-sm placeholder:text-text-muted focus:outline-none focus:border-primary transition-colors"
+            />
+            <p class="mt-1.5 text-xs text-text-muted">
+              Paste a Jira ticket URL. The AI will automatically decompose it into tasks.
+            </p>
+          </div>
+
+          <!-- Manual task list (shown for non-jira sources) -->
+          <div v-else>
             <div class="flex items-center justify-between mb-1.5">
               <label class="text-sm font-medium text-text-secondary">Tasks</label>
               <button
@@ -140,7 +184,7 @@ async function submit() {
               :disabled="submitting"
               class="px-4 py-2 bg-primary text-background font-semibold text-sm rounded-lg hover:bg-primary-hover transition-colors disabled:opacity-50"
             >
-              {{ submitting ? "Creating..." : "Create" }}
+              {{ decomposing ? "Decomposing with AI..." : submitting ? "Creating..." : "Create" }}
             </button>
           </div>
         </form>

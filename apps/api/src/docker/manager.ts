@@ -1,5 +1,6 @@
 import Docker from "dockerode";
 import { createSessionVolume, cleanupSessionVolume } from "./volumes";
+import { generateBranchName } from "../integrations/github";
 
 const docker = new Docker();
 
@@ -12,8 +13,14 @@ export interface AgentContainerConfig {
   image?: string;
   /** Git repository URL to clone */
   repoUrl: string;
-  /** Branch name to create/checkout */
-  branch: string;
+  /** Branch name to create/checkout — if omitted, generated from workflow/task info */
+  branch?: string;
+  /** Base branch to branch from (defaults to "main") */
+  baseBranch?: string;
+  /** Workflow ID (used for branch name generation) */
+  workflowId: string;
+  /** Task name (used for branch name slug) */
+  taskName: string;
   /** Task context passed as JSON to the agent */
   taskContext: Record<string, unknown>;
   /** Execution mode: one_shot or guided */
@@ -34,16 +41,24 @@ export async function createAgentContainer(
   taskId: string,
   agentId: string,
   config: AgentContainerConfig
-): Promise<{ containerId: string }> {
+): Promise<{ containerId: string; branch: string }> {
   const image = config.image ?? BEES_AGENT_IMAGE;
   const sessionDir = await createSessionVolume(agentId);
+
+  // Generate the branch name using the bees convention, or use the one provided
+  const branch =
+    config.branch ??
+    generateBranchName(config.workflowId, taskId, config.taskName);
+
+  const baseBranch = config.baseBranch ?? "main";
 
   const env = [
     `BEES_CALLBACK_URL=${BEES_CALLBACK_URL}`,
     `BEES_TASK_ID=${taskId}`,
     `BEES_AGENT_ID=${agentId}`,
     `BEES_GIT_REPO=${config.repoUrl}`,
-    `BEES_GIT_BRANCH=${config.branch}`,
+    `BEES_GIT_BRANCH=${branch}`,
+    `BEES_GIT_BASE_BRANCH=${baseBranch}`,
     `BEES_TASK_MODE=${config.mode ?? "one_shot"}`,
     `BEES_TASK_CONTEXT=${JSON.stringify(config.taskContext)}`,
   ];
@@ -90,7 +105,7 @@ export async function createAgentContainer(
 
   await container.start();
 
-  return { containerId: container.id };
+  return { containerId: container.id, branch };
 }
 
 /**

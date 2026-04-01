@@ -4,6 +4,8 @@ import { prisma } from "../db/client";
 import { appendEvent } from "../engine/events";
 import { processEvent } from "../engine/state-machine";
 import { executeSideEffects } from "../engine/notifier";
+import { fetchTicket } from "../integrations/jira";
+import { decomposeTicket } from "../engine/decomposer";
 
 const workflows = new Hono();
 
@@ -45,10 +47,25 @@ workflows.post("/api/workflows", async (c) => {
     payload: createdEvent.payload as Record<string, unknown>,
   });
 
-  // If tasks provided, create them and emit workflow.decomposed
-  if (body.tasks && body.tasks.length > 0) {
+  // Determine tasks: either from Jira decomposition or from the request body
+  let tasks = body.tasks ?? [];
+
+  if (body.sourceType === "jira" && body.sourceRef) {
+    const ticket = await fetchTicket(body.sourceRef);
+    const decomposed = await decomposeTicket(ticket);
+    tasks = decomposed.map((t, idx) => ({
+      name: t.name,
+      dependsOn: t.dependsOn,
+      mode: t.mode,
+      context: { ...t.context, templateName: t.templateName },
+      order: idx,
+    }));
+  }
+
+  // If tasks available, create them and emit workflow.decomposed
+  if (tasks.length > 0) {
     const createdTasks = await Promise.all(
-      body.tasks.map((t: (typeof body.tasks)[number], idx: number) =>
+      tasks.map((t, idx) =>
         prisma.task.create({
           data: {
             workflowId: workflow.id,
