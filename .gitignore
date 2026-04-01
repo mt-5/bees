@@ -4,6 +4,14 @@ node_modules/
 # Build output
 dist/
 .output/
+*.tsbuildinfo
+
+# TypeScript compiled output in source dirs
+apps/dashboard/src/**/*.js
+apps/dashboard/src/**/*.js.map
+apps/dashboard/src/**/*.d.ts
+apps/dashboard/src/**/*.d.ts.map
+!apps/dashboard/src/env.d.ts
 
 # Environment
 .env
