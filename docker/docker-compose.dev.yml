@@ -1,0 +1,16 @@
+services:
+  bees-db:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: bees
+      POSTGRES_PASSWORD: bees
+      POSTGRES_DB: bees
+    volumes:
+      - .docker-data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bees -d bees"]
+      interval: 5s
+      timeout: 5s
+      retries: 5

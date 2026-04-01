@@ -1,0 +1,144 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ── Enums ──────────────────────────────────────────────────────────────────────
+
+enum WorkflowStatus {
+  PENDING
+  RUNNING
+  PAUSED_AT_GATE
+  COMPLETED
+  FAILED
+}
+
+enum TaskStatus {
+  PENDING
+  QUEUED
+  RUNNING
+  WAITING_GATE
+  WAITING_ANSWER
+  COMPLETED
+  FAILED
+}
+
+enum TaskMode {
+  ONE_SHOT
+  GUIDED
+}
+
+enum AgentStatus {
+  STARTING
+  RUNNING
+  IDLE
+  STOPPED
+  CRASHED
+}
+
+enum GateStatus {
+  PENDING
+  WAITING
+  APPROVED
+  REJECTED
+}
+
+// ── Models ─────────────────────────────────────────────────────────────────────
+
+model Workflow {
+  id         String         @id @default(uuid())
+  name       String
+  status     WorkflowStatus @default(PENDING)
+  sourceType String
+  sourceRef  String?
+  config     Json           @default("{}")
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  tasks  Task[]
+  events Event[]
+}
+
+model Task {
+  id         String     @id @default(uuid())
+  workflowId String
+  workflow   Workflow    @relation(fields: [workflowId], references: [id])
+  name       String
+  status     TaskStatus @default(PENDING)
+  mode       TaskMode   @default(ONE_SHOT)
+  agentId    String?
+  agent      Agent?     @relation(fields: [agentId], references: [id])
+  dependsOn  String[]
+  context    Json       @default("{}")
+  order      Int        @default(0)
+  createdAt  DateTime   @default(now())
+
+  gates     Gate[]
+  questions AgentQuestion[]
+}
+
+model Agent {
+  id            String      @id @default(uuid())
+  containerId   String?
+  templateId    String?
+  template      AgentTemplate? @relation(fields: [templateId], references: [id])
+  status        AgentStatus @default(STARTING)
+  resources     Json        @default("{}")
+  gitBranch     String?
+  sessionId     String?
+  sessionVolume String?
+  createdAt     DateTime    @default(now())
+  stoppedAt     DateTime?
+
+  tasks Task[]
+}
+
+model Gate {
+  id         String     @id @default(uuid())
+  taskId     String
+  task       Task       @relation(fields: [taskId], references: [id])
+  type       String
+  status     GateStatus @default(PENDING)
+  payload    Json       @default("{}")
+  resolution Json?
+  resolvedAt DateTime?
+}
+
+model Event {
+  id         String   @id @default(uuid())
+  workflowId String
+  workflow   Workflow  @relation(fields: [workflowId], references: [id])
+  type       String
+  payload    Json     @default("{}")
+  sequence   Int
+  createdAt  DateTime @default(now())
+
+  @@index([workflowId, sequence])
+}
+
+model AgentTemplate {
+  id           String   @id @default(uuid())
+  name         String
+  description  String   @default("")
+  baseImage    String   @default("bees-agent:latest")
+  mcpTools     String[]
+  systemPrompt String   @default("")
+  defaultGates Json     @default("[]")
+  resources    Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  agents Agent[]
+}
+
+model AgentQuestion {
+  id         String    @id @default(uuid())
+  taskId     String
+  task       Task      @relation(fields: [taskId], references: [id])
+  question   String
+  answer     String?
+  createdAt  DateTime  @default(now())
+  answeredAt DateTime?
+}

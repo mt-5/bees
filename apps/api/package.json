@@ -1,0 +1,19 @@
+{
+  "name": "api",
+  "private": true,
+  "scripts": {
+    "dev": "bun --hot src/index.ts",
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "hono": "latest",
+    "@prisma/client": "latest",
+    "@bees/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "latest",
+    "vitest": "latest",
+    "@types/bun": "latest"
+  }
+}

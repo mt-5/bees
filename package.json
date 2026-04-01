@@ -1,0 +1,25 @@
+{
+  "name": "bees",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --filter '*' dev",
+    "dev:api": "bun run --filter api dev",
+    "dev:dashboard": "bun run --filter dashboard dev",
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '*' test",
+    "db:migrate": "bunx prisma migrate dev",
+    "db:push": "bunx prisma db push",
+    "db:studio": "bunx prisma studio"
+  },
+  "devDependencies": {
+    "prisma": "^7.6.0"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.6.0",
+    "@prisma/client": "^7.6.0"
+  }
+}
