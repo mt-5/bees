@@ -12,8 +12,8 @@ This is a personal productivity tool, not an enterprise platform. It should be f
 |-------|-----------|
 | Frontend | Vue 3 + Vite 8 + TypeScript + shadcn-vue + Tailwind CSS |
 | Graph/diagram | Vue Flow (@vue-flow/core) for factory view, DAG editor |
-| Data fetching | TanStack Query (REST) + @vueuse/useWebSocket (real-time) |
-| Design system | Vercel-style dark mode, primary color #CBFB00 (acid lime) |
+| Data fetching | @vueuse/useWebSocket (real-time) |
+| Design system | Vercel-style dark mode, primary color #CBFB00 (acid lime), factory/architect style, reusable component system |
 | Backend | Bun + Hono + TypeScript |
 | ORM | Prisma |
 | Database | PostgreSQL 16 |
@@ -32,7 +32,7 @@ This is a personal productivity tool, not an enterprise platform. It should be f
 
 3. **Workflow Engine** (in-process within API server) — Event-sourced state machine. Appends events to PostgreSQL event log, updates materialized tables (Workflow, Task, Agent, Gate), fires PG NOTIFY. On server restart, replays events from log to rebuild state.
 
-4. **pgBoss Job Queue** (in-process within API server) — Durable job scheduling backed by PostgreSQL. Handles agent spawn/monitor/cleanup jobs, Slack notification delivery, timeout handling.
+4. **pgBoss Job Queue** (in-process within API server) — Durable job scheduling backed by PostgreSQL. Handles agent spawn/monitor/cleanup jobs, notification delivery, timeout handling.
 
 5. **Agent Sandboxes** (Docker containers) — Each bee gets its own container with: Claude Code, full repo clone, own git branch, internet + browser access, relevant MCP tools. Reports status back to the API server via HTTP callbacks. Session data persisted to mounted volumes for resumability.
 
@@ -42,7 +42,7 @@ This is a personal productivity tool, not an enterprise platform. It should be f
 
 1. **Task Submission:** User provides Jira ticket URL or manual description → orchestrator AI decomposes into subtasks with dependency DAG → workflow created with tasks.
 2. **Agent Execution:** Scheduler resolves DAG, queues tasks with met dependencies → pgBoss spawns Docker containers → each bee runs Claude Code with task-specific context → streams logs/status via HTTP callbacks to API server → API server broadcasts via WebSocket to dashboard.
-3. **Gate Hit:** Agent reaches a configured checkpoint → task paused → gate record created with payload (diff, test results, summary) → PG NOTIFY → WebSocket push to dashboard + Slack notification → user reviews and approves/rejects → agent resumes or receives feedback.
+3. **Gate Hit:** Agent reaches a configured checkpoint → task paused → gate record created with payload (diff, test results, summary) → PG NOTIFY → WebSocket push to dashboard → user reviews and approves/rejects → agent resumes or receives feedback.
 4. **Completion:** All subtasks done → final gate (merge review) → user approves → branches merged → containers cleaned up → workflow archived.
 
 ### Real-Time Pipeline
@@ -55,7 +55,7 @@ Agent container → HTTP callback → API server → Postgres event log
                                             WebSocket hub → Dashboard
 ```
 
-Dashboard connects via `@vueuse/useWebSocket`. WebSocket events invalidate TanStack Query caches (`queryClient.invalidateQueries()`) to keep REST data in sync.
+Dashboard connects via `@vueuse/useWebSocket`. WebSocket events update Pinia stores directly, keeping all components reactive in real-time. REST calls (create workflow, approve gate, CRUD templates) use plain `fetch` or Hono RPC client.
 
 ## Data Model
 
@@ -166,6 +166,54 @@ The engine is an in-process event-sourced state machine:
 
 4. **Gate handling:** when an agent reports a gate checkpoint, the engine pauses the task, creates a Gate record, and sends notifications. On user approval, the engine emits `gate.approved` and the agent is signaled to continue. On rejection, `gate.rejected` is emitted with the user's feedback.
 
+## Agent Modes
+
+Each task is assigned one of two execution modes:
+
+### One-Shot Mode
+
+Context in → PR out. The agent receives full context (task description, files, instructions, repo) and works autonomously until it produces a result. No interaction with the user during execution. The only pause point is the gate at the end (code review before merge).
+
+- Best for: well-defined tasks with clear acceptance criteria, test writing, mechanical refactors
+- Flow: `task.started` → agent works → `gate.waiting` (final review) → `gate.approved` → `task.completed`
+- The agent's system prompt instructs it to make all decisions independently and not request user input
+
+### Guided Mode
+
+The agent may pause mid-task to ask follow-up questions — clarifications, design decisions, ambiguous requirements. Questions surface on the dashboard. The agent blocks until the user responds, then continues.
+
+- Best for: complex features, UI work requiring design judgment, tasks with ambiguous scope
+- Flow: `task.started` → agent works → `agent.question` (user input needed) → user responds → agent continues → ... → `gate.waiting` → `task.completed`
+- Questions are different from gates: gates are formal checkpoints with diffs/artifacts, questions are conversational mid-task clarifications
+
+### New Event Type
+
+| Event | Description |
+|-------|-------------|
+| agent.question | Agent asking the user a follow-up question (guided mode only) |
+| agent.answer | User's response to an agent question |
+
+### Data Model Addition
+
+The Task model gets a `mode` field:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| mode | Enum | `one_shot` or `guided` |
+
+The AgentTemplate's `defaultGates` config also specifies the default mode for tasks using that template. Can be overridden per-task.
+
+Agent questions are stored as a lightweight exchange on the Task:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| id | UUID | PK |
+| taskId | UUID | FK → Task |
+| question | String | Agent's question text |
+| answer | String? | User's response (null while waiting) |
+| createdAt | DateTime | |
+| answeredAt | DateTime? | |
+
 ## Agent Sandbox Design
 
 ### Base Image
@@ -184,7 +232,7 @@ The base image is built once and cached. It changes rarely.
 Everything task-specific is injected at container start, not baked into the image:
 - **Environment variables:** orchestrator callback URL, task ID, agent ID, git repo URL, branch name
 - **Volume mounts:** session persistence volume, shared artifacts volume, CLAUDE.md / agent instructions
-- **MCP config:** which tools are available (Figma, Jira, GitHub, Slack) based on the agent template
+- **MCP config:** which tools are available (Figma, Jira, GitHub) based on the agent template
 
 ### Session Resumability
 
@@ -202,6 +250,61 @@ Agents communicate with the orchestrator via HTTP callbacks:
 - `POST /api/callbacks/gate` — agent requesting a gate checkpoint (includes payload: diff, summary, etc.)
 
 The orchestrator also monitors containers via Docker API for crash/health detection.
+
+## Secrets Management
+
+Agent containers need tokens for integrations. Secrets must never be baked into Docker images.
+
+**Strategy:** All secrets live in a root `.env` file (gitignored). The Docker manager injects only the secrets an agent needs (based on its template's `mcpTools` list) as environment variables at container start via Docker's `--env` / `--env-file` flags. The `.env.example` file documents required keys without values.
+
+**Claude Code authentication:** Agents use the Claude Code subscription (Max plan), not Anthropic API keys. The host's Claude Code auth session (`~/.claude/`) is mounted read-only into each agent container. This means all agents share the subscription's concurrent session limits — the orchestrator must respect these limits when spawning agents.
+
+Secrets needed:
+
+- `GITHUB_TOKEN` — GitHub operations (branch, PR, merge)
+- `JIRA_API_TOKEN` + `JIRA_EMAIL` + `JIRA_BASE_URL` — Jira integration
+- `FIGMA_ACCESS_TOKEN` — Figma MCP (frontend agents only)
+
+Note: No `ANTHROPIC_API_KEY` needed — Claude Code subscription handles authentication.
+
+## Runaway Protection & Limits
+
+Agents running in Docker containers with internet access need safety limits, even on a subscription model.
+
+### Subscription-Aware Scheduling
+
+- The Claude Code Max plan has concurrent session limits. The orchestrator tracks active Claude Code sessions and queues excess agents rather than spawning them all at once.
+- `maxConcurrentAgents` config setting (default: 5) — enforced by the scheduler.
+
+### Kill Switch
+
+- **Per-agent kill** — dashboard button to immediately stop any agent (sends SIGTERM to container, marks task as failed)
+- **Per-workflow pause/resume** — pauses all running tasks in a workflow
+- **Per-workflow cancel** — stops all agents, cleans up containers, leaves branches for manual inspection
+
+### Timeout Policies
+
+- **Max execution time per task** — configurable on AgentTemplate, default 30 minutes. The orchestrator sets a pgBoss delayed job that fires at the deadline. If the task is still running, the agent is paused and a gate is created: "Task exceeded time limit. Continue or kill?"
+- **Idle timeout** — if no callback is received from an agent for 5 minutes, the orchestrator checks container health via Docker API. If the container is alive but silent, it triggers a status check. If the container is dead, the task is marked as failed with crash recovery available.
+- **Max retries** — when a gate is rejected, the agent can retry up to N times (default: 2) before the task is escalated to manual intervention.
+
+## Git Conflict Strategy
+
+Multiple agents working on the same repo in parallel will create branches that may conflict when merged.
+
+### Branch Naming Convention
+
+Each agent works on its own branch: `bees/{workflow-id}/{task-id}-{short-name}` (e.g., `bees/wf-123/task-456-backend-api`). All branches fork from the same base (usually `main` or a feature branch specified in the workflow config).
+
+### Merge Strategy
+
+1. **During parallel work:** agents are fully isolated on separate branches. No conflicts possible.
+2. **At completion:** tasks merge in dependency order. The first task to complete merges cleanly. Subsequent tasks rebase onto the updated base before merging.
+3. **On conflict:** if rebase fails, the orchestrator creates a special `merge_conflict` gate with the conflict details (files, diff). The user can:
+   - Resolve manually and approve
+   - Ask the agent to retry the rebase (in guided mode, with context about what the other agent changed)
+   - Cancel the conflicting task
+4. **Prevention:** when defining tasks, the orchestrator AI should try to minimize file overlap between parallel tasks. The decomposition prompt explicitly instructs this.
 
 ## Development Experience
 
@@ -235,8 +338,8 @@ bees/
 │   │   │   │   └── ui/             # shadcn-vue components
 │   │   │   ├── composables/
 │   │   │   │   ├── useBeesSocket.ts    # @vueuse/useWebSocket wrapper
-│   │   │   │   └── useWorkflow.ts      # TanStack Query hooks
-│   │   │   ├── stores/             # Pinia stores (if needed)
+│   │   │   │   └── useApi.ts           # REST helpers (fetch / Hono RPC)
+│   │   │   ├── stores/             # Pinia stores (real-time state)
 │   │   │   ├── types/
 │   │   │   ├── lib/
 │   │   │   ├── router/
@@ -269,7 +372,7 @@ bees/
 │       │   ├── integrations/
 │       │   │   ├── jira.ts
 │       │   │   ├── github.ts
-│       │   │   └── slack.ts
+│       │   │   └── slack.ts           # Post-MVP (BeeBot)
 │       │   ├── ws/
 │       │   │   └── hub.ts          # WebSocket + PG LISTEN
 │       │   ├── db/
@@ -358,7 +461,7 @@ Each bee has a detail card showing:
 ### Gate Approval Panel
 
 When a bee hits a gate:
-- Notification badge on the dashboard + Slack message
+- Notification badge on the dashboard
 - Gate panel shows: agent's summary, diff, test results
 - Actions: Approve (agent continues), Reject with feedback (agent retries), Cancel task
 
@@ -375,9 +478,9 @@ When a bee hits a gate:
 |-------------|---------|----------------|
 | Jira (Atlassian MCP) | Fetch ticket details for AI decomposition | `apps/api/src/integrations/jira.ts` |
 | GitHub | Branch creation, PR management, merge | `apps/api/src/integrations/github.ts` |
-| Slack | Gate notifications, status alerts | `apps/api/src/integrations/slack.ts` |
 | Figma (MCP) | Design context for frontend agents | Injected as MCP tool into agent containers |
 | Claude Code | AI agent runtime inside each container | Pre-installed in base Docker image |
+| Slack (post-MVP) | BeeBot — gate notifications, status alerts | `apps/api/src/integrations/slack.ts` |
 
 ## Verification Plan
 
