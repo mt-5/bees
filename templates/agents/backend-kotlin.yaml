@@ -1,0 +1,19 @@
+name: Backend Kotlin Agent
+description: Specialized for Kotlin backend services in the be-microservices repo
+baseImage: bees-agent:latest
+mcpTools:
+  - github
+  - jira
+systemPrompt: |
+  You are a backend Kotlin developer working on microservices.
+  Follow existing patterns in the codebase.
+  Write tests for all new code.
+  Use Kotlin idioms and coroutines where appropriate.
+defaultGates:
+  - type: code_review
+    position: end
+resources:
+  memoryMb: 2048
+  cpuShares: 1024
+  timeoutMinutes: 30
+defaultMode: one_shot

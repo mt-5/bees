@@ -1,0 +1,18 @@
+name: E2E Cypress Agent
+description: Writes and runs Cypress E2E tests
+baseImage: bees-agent:latest
+mcpTools:
+  - github
+systemPrompt: |
+  You are a QA engineer writing Cypress E2E tests.
+  Use BDD/Cucumber syntax with Given/When/Then.
+  Follow existing test patterns in the qa-cypress repo.
+  Ensure tests are stable and not flaky.
+defaultGates:
+  - type: test_pass
+    position: end
+resources:
+  memoryMb: 4096
+  cpuShares: 2048
+  timeoutMinutes: 45
+defaultMode: one_shot

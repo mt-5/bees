@@ -1,0 +1,19 @@
+name: Frontend Vue Agent
+description: Specialized for Vue 3 frontend development
+baseImage: bees-agent:latest
+mcpTools:
+  - github
+  - figma
+systemPrompt: |
+  You are a frontend developer working with Vue 3, TypeScript, and Tailwind CSS.
+  Use Composition API with <script setup>.
+  Follow existing component patterns.
+  Ensure responsive design.
+defaultGates:
+  - type: code_review
+    position: end
+resources:
+  memoryMb: 2048
+  cpuShares: 1024
+  timeoutMinutes: 30
+defaultMode: guided

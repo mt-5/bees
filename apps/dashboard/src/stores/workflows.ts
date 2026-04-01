@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
-import type { Workflow, Task, Agent, Gate, Event } from "@bees/shared";
+import type { Workflow, Task, Agent, Gate, Event, AgentQuestion } from "@bees/shared";
 import { EventType } from "@bees/shared";
 import { useApi } from "../composables/useApi";
 
@@ -16,6 +16,7 @@ export const useWorkflowsStore = defineStore("workflows", () => {
   const workflows = ref<Map<string, Workflow>>(new Map());
   const currentWorkflow = ref<WorkflowDetail | null>(null);
   const loading = ref(false);
+  const questions = ref<Map<string, AgentQuestion[]>>(new Map());
 
   const workflowList = computed(() => Array.from(workflows.value.values()));
 
@@ -56,6 +57,17 @@ export const useWorkflowsStore = defineStore("workflows", () => {
     }
   }
 
+  async function fetchQuestions(taskId: string) {
+    const list = await api.get<AgentQuestion[]>(`/tasks/${taskId}/questions`);
+    questions.value.set(taskId, list);
+  }
+
+  async function answerQuestion(taskId: string, questionId: string, answer: string) {
+    await api.post(`/tasks/${taskId}/answer`, { questionId, answer });
+    // Refresh questions for this task
+    await fetchQuestions(taskId);
+  }
+
   function handleEvent(event: Event) {
     const payload = event.payload as Record<string, unknown>;
     const type = payload.type as string;
@@ -72,6 +84,17 @@ export const useWorkflowsStore = defineStore("workflows", () => {
     ) {
       fetchWorkflows();
     }
+
+    // Refresh questions when agent asks or user answers
+    if (
+      type === EventType.AgentQuestion ||
+      type === EventType.AgentAnswer
+    ) {
+      const taskId = payload.taskId as string;
+      if (taskId) {
+        fetchQuestions(taskId);
+      }
+    }
   }
 
   return {
@@ -79,10 +102,13 @@ export const useWorkflowsStore = defineStore("workflows", () => {
     currentWorkflow,
     loading,
     workflowList,
+    questions,
     fetchWorkflows,
     fetchWorkflow,
     createWorkflow,
     deleteWorkflow,
+    fetchQuestions,
+    answerQuestion,
     handleEvent,
   };
 });

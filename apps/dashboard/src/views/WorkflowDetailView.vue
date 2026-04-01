@@ -3,9 +3,11 @@ import { onMounted, onUnmounted, computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useWorkflowsStore } from "../stores/workflows";
 import { useBeesSocket } from "../composables/useBeesSocket";
-import { WorkflowStatus, TaskStatus, GateStatus } from "@bees/shared";
+import { WorkflowStatus, TaskStatus, TaskMode, GateStatus } from "@bees/shared";
 import AgentCard from "../components/agents/AgentCard.vue";
+import AgentQuestionPanel from "../components/agents/AgentQuestionPanel.vue";
 import GatePanel from "../components/gates/GatePanel.vue";
+import FactoryView from "../components/factory/FactoryView.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -30,6 +32,18 @@ const pendingGates = computed(() =>
     (g) => g.status === GateStatus.Pending || g.status === GateStatus.Waiting
   )
 );
+
+function taskHasQuestions(taskId: string): boolean {
+  const qs = store.questions.get(taskId);
+  return qs !== undefined && qs.length > 0;
+}
+
+function shouldShowQuestionPanel(task: { id: string; mode: TaskMode; status: TaskStatus }): boolean {
+  return (
+    task.mode === TaskMode.Guided &&
+    (task.status === TaskStatus.WaitingAnswer || taskHasQuestions(task.id))
+  );
+}
 
 function statusColor(status: WorkflowStatus): string {
   switch (status) {
@@ -107,6 +121,14 @@ async function handleDelete() {
         </button>
       </div>
 
+      <!-- Factory View -->
+      <div v-if="workflow.tasks.length > 0" class="mb-8">
+        <FactoryView
+          :tasks="workflow.tasks"
+          :workflow-name="workflow.name"
+        />
+      </div>
+
       <!-- Gates requiring attention -->
       <div v-if="pendingGates.length > 0" class="mb-8">
         <h2 class="text-lg font-semibold text-text mb-4">Gates Awaiting Review</h2>
@@ -154,6 +176,12 @@ async function handleDelete() {
             />
 
             <div v-else class="text-xs text-text-muted">No agent assigned</div>
+
+            <AgentQuestionPanel
+              v-if="shouldShowQuestionPanel(task)"
+              :task-id="task.id"
+              :workflow-id="workflow.id"
+            />
           </div>
         </div>
       </div>

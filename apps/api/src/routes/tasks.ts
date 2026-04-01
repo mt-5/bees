@@ -32,6 +32,25 @@ tasks.get("/api/tasks/:id", async (c) => {
 });
 
 /**
+ * GET /api/tasks/:id/questions - Get all questions for a task
+ */
+tasks.get("/api/tasks/:id/questions", async (c) => {
+  const id = c.req.param("id");
+
+  const task = await prisma.task.findUnique({ where: { id } });
+  if (!task) {
+    return c.json({ error: "Task not found" }, 404);
+  }
+
+  const taskQuestions = await prisma.agentQuestion.findMany({
+    where: { taskId: id },
+    orderBy: { createdAt: "asc" },
+  });
+
+  return c.json(taskQuestions);
+});
+
+/**
  * POST /api/tasks/:id/answer - Answer an agent question
  */
 tasks.post("/api/tasks/:id/answer", async (c) => {

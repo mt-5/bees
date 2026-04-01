@@ -1,0 +1,17 @@
+name: Jira Ticket Decomposition
+description: Default workflow template for decomposing Jira tickets
+decomposition:
+  prompt: |
+    Analyze this Jira ticket and decompose it into parallel development tasks.
+    Minimize file overlap between tasks to avoid merge conflicts.
+    Assign appropriate agent templates based on the task type.
+    Define clear dependencies between tasks.
+  defaultAgentTemplates:
+    backend: backend-kotlin
+    frontend: frontend-vue
+    tests: e2e-cypress
+  defaultGates:
+    - type: code_review
+      position: after_each_task
+    - type: merge_approval
+      position: end

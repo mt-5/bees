@@ -3,7 +3,11 @@ import { createRouter, createWebHistory } from "vue-router";
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/", redirect: "/workflows" },
+    {
+      path: "/",
+      name: "factory-dashboard",
+      component: () => import("../views/FactoryDashboardView.vue"),
+    },
     {
       path: "/workflows",
       name: "workflows",
