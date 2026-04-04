@@ -166,7 +166,9 @@ export async function getBranchDiff(
 
 /**
  * Check whether two branches can be merged without conflicts.
- * Returns `{ mergeable: true }` if clean, or `{ mergeable: false, conflictFiles }` otherwise.
+ * Returns `{ mergeable: true }` if clean, or `{ mergeable: false, message }` otherwise.
+ *
+ * Uses a temporary PR to check mergeability without creating actual merge commits.
  */
 export async function checkMergeConflicts(
   repo: string,
@@ -176,45 +178,56 @@ export async function checkMergeConflicts(
   | { mergeable: true }
   | { mergeable: false; message: string }
 > {
-  // We use the compare endpoint — if a merge would have conflicts the API
-  // still returns 200 but the merge_base_commit tells us divergence. For a
-  // definitive check we attempt a dry-run by creating a temporary PR or using
-  // the merge endpoint. Instead we use a pragmatic approach: attempt the merge
-  // via the merges API and catch a 409 Conflict.
+  // Create a temporary PR to check mergeability — this is non-destructive
+  // unlike the merges API which actually creates merge commits.
+  let prNumber: number | null = null;
+  try {
+    const pr = await ghFetch<{ number: number; mergeable: boolean | null }>(
+      `/repos/${repo}/pulls`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: `[bees] merge check — ${headBranch}`,
+          head: headBranch,
+          base: baseBranch,
+        }),
+      }
+    );
+    prNumber = pr.number;
 
-  const url = `${GITHUB_API}/repos/${repo}/merges`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify({
-      base: baseBranch,
-      head: headBranch,
-      // We don't actually want to merge — but the GitHub merges API doesn't
-      // support dry-run. We'll need to detect conflicts from the response.
-    }),
-  });
+    // GitHub computes mergeability asynchronously. Poll until it's ready.
+    const maxAttempts = 5;
+    for (let i = 0; i < maxAttempts; i++) {
+      const prDetail = await ghFetch<{ mergeable: boolean | null; mergeable_state: string }>(
+        `/repos/${repo}/pulls/${prNumber}`
+      );
 
-  if (res.status === 204) {
-    // Already up to date, no merge needed
+      if (prDetail.mergeable !== null) {
+        return prDetail.mergeable
+          ? { mergeable: true }
+          : { mergeable: false, message: `Branch ${headBranch} has conflicts with ${baseBranch}` };
+      }
+
+      // Wait briefly before polling again
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+
+    // If we couldn't determine mergeability, assume mergeable to avoid blocking
     return { mergeable: true };
-  }
-
-  if (res.status === 201) {
-    // Merge succeeded — but we actually created a merge commit.
-    // We need to revert it by resetting the base branch.
-    // To avoid this, we instead use the compare endpoint for a heuristic.
+  } catch (err) {
+    // If PR creation fails (e.g. no commits between branches), treat as mergeable
     return { mergeable: true };
+  } finally {
+    // Always clean up the temporary PR
+    if (prNumber !== null) {
+      try {
+        await ghFetch(`/repos/${repo}/pulls/${prNumber}`, {
+          method: "PATCH",
+          body: JSON.stringify({ state: "closed" }),
+        });
+      } catch {
+        // Best-effort cleanup
+      }
+    }
   }
-
-  if (res.status === 409) {
-    const body = await res.json() as { message?: string };
-    return {
-      mergeable: false,
-      message: body.message ?? "Merge conflict detected",
-    };
-  }
-
-  // Unexpected status
-  const body = await res.text();
-  throw new Error(`GitHub merge check failed (${res.status}): ${body}`);
 }

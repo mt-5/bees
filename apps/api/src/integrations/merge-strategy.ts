@@ -151,7 +151,6 @@ export async function createMergeConflictGate(
   const gate = await prisma.gate.create({
     data: {
       taskId,
-      workflowId: task.workflowId,
       type: "merge_conflict",
       status: "WAITING",
       payload: {

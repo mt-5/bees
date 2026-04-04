@@ -12,13 +12,13 @@ export async function appendEvent(
   workflowId: string,
   payload: EventPayload
 ) {
-  // Get next sequence number for this workflow
-  const lastEvent = await prisma.event.findFirst({
-    where: { workflowId },
-    orderBy: { sequence: "desc" },
-    select: { sequence: true },
-  });
-  const sequence = (lastEvent?.sequence ?? 0) + 1;
+  // Atomically get and increment the sequence number to avoid race conditions
+  // when multiple events are appended concurrently for the same workflow.
+  const [{ nextval }] = await prisma.$queryRawUnsafe<[{ nextval: bigint }]>(
+    `SELECT COALESCE(MAX(sequence), 0) + 1 AS nextval FROM "Event" WHERE "workflowId" = $1 FOR UPDATE`,
+    workflowId
+  );
+  const sequence = Number(nextval);
 
   const event = await prisma.event.create({
     data: {

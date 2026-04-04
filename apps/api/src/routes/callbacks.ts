@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { EventType } from "@bees/shared";
 import { prisma } from "../db/client";
 import { appendEvent } from "../engine/events";
-import { processEvent, checkWorkflowCompletion } from "../engine/state-machine";
+import { processEvent } from "../engine/state-machine";
 import { executeSideEffects } from "../engine/notifier";
 import { broadcastEvent } from "../ws/hub";
 
@@ -188,9 +188,6 @@ callbacks.post("/api/callbacks/complete", async (c) => {
   });
 
   await executeSideEffects(effects);
-
-  // Check if all tasks are done
-  await checkWorkflowCompletion(prisma, task.workflowId);
 
   broadcastEvent(task.workflowId, {
     id: event.id,

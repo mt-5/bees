@@ -77,8 +77,8 @@ export function stopHealthMonitor(): void {
 async function checkAllAgents(): Promise<void> {
   const activeAgents = await prisma.agent.findMany({
     where: {
-      status: { in: ["starting", "running"] },
-      containerId: { not: null },
+      status: { in: ["STARTING", "RUNNING"] },
+      containerId: { not: "" },
     },
     include: {
       task: true,
@@ -99,7 +99,7 @@ async function checkAllAgents(): Promise<void> {
         // Update agent status to failed
         await prisma.agent.update({
           where: { id: agent.id },
-          data: { status: "failed" },
+          data: { status: "CRASHED" },
         });
 
         // Emit task.failed event if the agent had an associated task

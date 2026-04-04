@@ -6,7 +6,7 @@ const docker = new Docker();
 
 const BEES_AGENT_IMAGE = process.env.BEES_AGENT_IMAGE ?? "bees-agent:latest";
 const BEES_CALLBACK_URL =
-  process.env.BEES_CALLBACK_URL ?? "http://host.docker.internal:3000";
+  process.env.BEES_CALLBACK_URL ?? "http://host.docker.internal:3001";
 
 export interface AgentContainerConfig {
   /** Docker image override (defaults to BEES_AGENT_IMAGE env) */
